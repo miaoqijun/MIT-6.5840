@@ -5,6 +5,19 @@ import "log"
 import "net/rpc"
 import "hash/fnv"
 
+import "encoding/json"
+import "sort"
+import "time"
+import "os"
+import "io/ioutil"
+
+// for sorting by key.
+type ByKey []KeyValue
+
+// for sorting by key.
+func (a ByKey) Len() int           { return len(a) }
+func (a ByKey) Swap(i, j int)      { a[i], a[j] = a[j], a[i] }
+func (a ByKey) Less(i, j int) bool { return a[i].Key < a[j].Key }
 
 //
 // Map functions return a slice of KeyValue.
@@ -36,6 +49,110 @@ func Worker(mapf func(string, string) []KeyValue,
 	// uncomment to send the Example RPC to the coordinator.
 	// CallExample()
 
+	for {
+		args := AskTaskArgs{}
+		reply := AskTaskReply{}
+		ok := call("Coordinator.AskTask", &args, &reply)
+		if ok {
+			if reply.TaskType == "waiting" {
+				time.Sleep(1 * time.Second)
+				continue
+			} else if reply.TaskType == "exit" {
+				break
+			}
+
+			reportArgs := ReportArgs{}
+			reportReply := ReportReply{}
+
+			if reply.TaskType == "map" {
+				filename := reply.MapFile
+				file, err := os.Open(filename)
+				if err != nil {
+					log.Fatalf("cannot open %v", filename)
+				}
+				content, err := ioutil.ReadAll(file)
+				if err != nil {
+					log.Fatalf("cannot read %v", filename)
+				}
+				file.Close()
+				kva := mapf(filename, string(content))
+
+				files := []*os.File{}
+				encs := []*json.Encoder{}
+				for i := 0; i < reply.NReduce; i++ {
+					filename = fmt.Sprintf("mr-%d-%d", reply.FileId, i)
+					file, _ := os.Create(filename)
+					files = append(files, file)
+
+					enc := json.NewEncoder(file)
+					encs = append(encs, enc)
+				}
+
+				for _, kv := range kva {
+					id := ihash(kv.Key) % reply.NReduce
+					err := encs[id].Encode(&kv)
+					if err != nil {
+						log.Fatalf("encode error")
+					}
+				}
+
+				for _, file := range files {
+					file.Close()
+				}
+
+				reportArgs.TaskType = "map"
+				reportArgs.Index = reply.FileId
+			} else if reply.TaskType == "reduce"{
+				kva := []KeyValue{}
+				for i := 0; i < reply.FileNum; i++ {
+					filename := fmt.Sprintf("mr-%d-%d", i, reply.ReduceBucket)
+					file, err := os.Open(filename)
+					if err != nil {
+						log.Fatalf("cannot open %v", filename)
+					}
+					dec := json.NewDecoder(file)
+					for {
+						var kv KeyValue
+						if err := dec.Decode(&kv); err != nil {
+							break
+						}
+						kva = append(kva, kv)
+					}
+					file.Close()
+				}	
+				sort.Sort(ByKey(kva))
+
+				oname := fmt.Sprintf("mr-out-%d", reply.ReduceBucket)
+				ofile, _ := os.Create(oname)
+
+				i := 0
+				for i < len(kva) {
+					j := i + 1
+					for j < len(kva) && kva[j].Key == kva[i].Key {
+						j++
+					}
+					values := []string{}
+					for k := i; k < j; k++ {
+						values = append(values, kva[k].Value)
+					}
+					output := reducef(kva[i].Key, values)
+			
+					// this is the correct format for each line of Reduce output.
+					fmt.Fprintf(ofile, "%v %v\n", kva[i].Key, output)
+			
+					i = j
+				}
+			
+				ofile.Close()
+
+				reportArgs.TaskType = "reduce"
+				reportArgs.Index = reply.ReduceBucket
+			}
+
+			_ = call("Coordinator.Report", &reportArgs, &reportReply)
+		}
+		time.Sleep(1 * time.Second)
+	}
 }
 
 //

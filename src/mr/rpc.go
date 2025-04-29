@@ -24,6 +24,23 @@ type ExampleReply struct {
 
 // Add your RPC definitions here.
 
+type AskTaskArgs struct {}
+
+type AskTaskReply struct {
+	TaskType string
+	MapFile string
+	FileId int
+	NReduce int
+	ReduceBucket int
+	FileNum int
+}
+
+type ReportArgs struct {
+	TaskType string
+	Index int
+}
+
+type ReportReply struct {}
 
 // Cook up a unique-ish UNIX-domain socket name
 // in /var/tmp, for the coordinator.
