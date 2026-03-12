@@ -3,11 +3,14 @@ package kvraft
 import "6.5840/labrpc"
 import "crypto/rand"
 import "math/big"
+import "time"
 
 
 type Clerk struct {
 	servers []*labrpc.ClientEnd
 	// You will have to modify this struct.
+	me int64
+	seqNum int
 }
 
 func nrand() int64 {
@@ -21,6 +24,8 @@ func MakeClerk(servers []*labrpc.ClientEnd) *Clerk {
 	ck := new(Clerk)
 	ck.servers = servers
 	// You'll have to add code here.
+	ck.me = nrand()
+	ck.seqNum = 0
 	return ck
 }
 
@@ -37,6 +42,26 @@ func MakeClerk(servers []*labrpc.ClientEnd) *Clerk {
 func (ck *Clerk) Get(key string) string {
 
 	// You will have to modify this function.
+	args := GetArgs{}
+	args.Key = key
+	args.ClientId = ck.me
+	ck.seqNum++
+	args.SeqNo = ck.seqNum
+	for {
+		for _, srv := range ck.servers {
+			reply := GetReply{}
+			ok := srv.Call("KVServer.Get", &args, &reply)	
+			if ok {
+				if reply.Err == "" {
+					return reply.Value
+				} else if reply.Err == "KeyNotExist" {
+					return ""
+				}
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	// not going to be executed
 	return ""
 }
 
@@ -50,6 +75,23 @@ func (ck *Clerk) Get(key string) string {
 // arguments. and reply must be passed as a pointer.
 func (ck *Clerk) PutAppend(key string, value string, op string) {
 	// You will have to modify this function.
+	args := PutAppendArgs{}
+	args.Key = key
+	args.Value = value
+	args.Op = op
+	args.ClientId = ck.me
+	ck.seqNum++
+	args.SeqNo = ck.seqNum
+	for {
+		for _, srv := range ck.servers {
+			reply := PutAppendReply{}
+			ok := srv.Call("KVServer.PutAppend", &args, &reply)		
+			if ok && reply.Err == "" {
+				return
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 func (ck *Clerk) Put(key string, value string) {
